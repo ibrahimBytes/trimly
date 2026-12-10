@@ -22,6 +22,8 @@ public class JwtService {
     private static final String PURPOSE_CLAIM =
             "purpose";
 
+    private static final String ACCESS_PURPOSE = "access";
+
     private static final String TWO_FACTOR_CHALLENGE_PURPOSE =
             "2fa-challenge";
 
@@ -76,7 +78,7 @@ public class JwtService {
                 .id(UUID.randomUUID().toString())
                 .subject(email)
                 .claim(TOKEN_VERSION_CLAIM, tokenVersion)
-                .claim(PURPOSE_CLAIM, "access")
+                .claim(PURPOSE_CLAIM, ACCESS_PURPOSE)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiresAt))
                 .signWith(signingKey)
@@ -235,15 +237,11 @@ public class JwtService {
 
         try {
 
-            String tokenEmail =
-                    extractEmail(token);
-
-            long tokenVersion =
-                    extractTokenVersion(token);
-
-            return tokenEmail.equals(email)
-                    && tokenVersion == expectedTokenVersion
-                    && !isTokenExpired(token);
+            Claims claims = extractAllClaims(token);
+            Number version = claims.get(TOKEN_VERSION_CLAIM, Number.class);
+            return isAccessToken(claims)
+                    && email.equals(claims.getSubject())
+                    && (version == null ? 0L : version.longValue()) == expectedTokenVersion;
 
         } catch (Exception e) {
 
@@ -260,16 +258,22 @@ public class JwtService {
 
         try {
 
-            String tokenEmail =
-                    extractEmail(token);
-
-            return tokenEmail.equals(email)
-                    && !isTokenExpired(token);
+            Claims claims = extractAllClaims(token);
+            return isAccessToken(claims) && email.equals(claims.getSubject());
 
         } catch (Exception e) {
 
             return false;
         }
+    }
+
+    private static boolean isAccessToken(Claims claims) {
+        Object purpose = claims.get(PURPOSE_CLAIM);
+        Date expiration = claims.getExpiration();
+        // Older access JWTs did not carry a purpose claim.
+        return (purpose == null || ACCESS_PURPOSE.equals(purpose))
+                && expiration != null
+                && expiration.after(new Date());
     }
 
     public boolean isTokenExpired(

@@ -1,15 +1,22 @@
 package com.example.URLShortener.services;
 
+import com.example.URLShortener.dto.AuthResponse;
 import com.example.URLShortener.dto.ChangePasswordRequest;
+import com.example.URLShortener.dto.LoginRequest;
 import com.example.URLShortener.models.User;
 import com.example.URLShortener.repository.UserRepository;
+import com.example.URLShortener.twofactor.TwoFactorService;
+import com.example.URLShortener.twofactor.TwoFactorService.ChallengeStoreUnavailableException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,6 +34,9 @@ class AuthServiceTest {
     @Mock
     private JwtService jwtService;
 
+    @Mock
+    private TwoFactorService twoFactorService;
+
     private AuthService authService;
 
     private User user;
@@ -38,7 +48,8 @@ class AuthServiceTest {
                 new AuthService(
                         userRepository,
                         passwordEncoder,
-                        jwtService
+                        jwtService,
+                        new FirstFactorAuthService(jwtService, twoFactorService)
                 );
 
         user =
@@ -48,6 +59,60 @@ class AuthServiceTest {
                         .passwordHash("old-hash")
                         .tokenVersion(5L)
                         .build();
+    }
+
+    @Test
+    void passwordLoginWithoutTwoFactorKeepsTheExistingResponse() {
+        LoginRequest request = validFirstFactor();
+        when(jwtService.generateToken(user.getEmail(), 5L)).thenReturn("test-access");
+
+        AuthResponse result = authService.login(request);
+
+        assertEquals("test-access", result.getToken());
+        assertEquals("Bearer", result.getTokenType());
+        assertEquals(user.getEmail(), result.getEmail());
+        assertEquals(user.getId(), result.getUserId());
+        assertFalse(result.isRequiresTwoFactor());
+        assertNull(result.getChallengeToken());
+        verify(twoFactorService, never()).createLoginChallenge(any());
+    }
+
+    @Test
+    void passwordLoginWithTwoFactorReturnsOnlyThePendingChallenge() {
+        LoginRequest request = validFirstFactor();
+        when(twoFactorService.isEnabled(user)).thenReturn(true);
+        when(twoFactorService.createLoginChallenge(user)).thenReturn("test-challenge");
+
+        AuthResponse result = authService.login(request);
+
+        assertTrue(result.isRequiresTwoFactor());
+        assertEquals("test-challenge", result.getChallengeToken());
+        assertNull(result.getToken());
+        assertNull(result.getTokenType());
+        assertNull(result.getUserId());
+        assertNull(result.getEmail());
+        verifyNoInteractions(jwtService);
+    }
+
+    @Test
+    void passwordLoginDoesNotIssueAccessWhenChallengeStorageIsUnavailable() {
+        LoginRequest request = validFirstFactor();
+        when(twoFactorService.isEnabled(user)).thenReturn(true);
+        when(twoFactorService.createLoginChallenge(user)).thenThrow(
+                new ChallengeStoreUnavailableException(
+                        new RedisConnectionFailureException("test store unavailable")));
+
+        assertThrows(ChallengeStoreUnavailableException.class, () -> authService.login(request));
+        verifyNoInteractions(jwtService);
+    }
+
+    private LoginRequest validFirstFactor() {
+        LoginRequest request = new LoginRequest();
+        request.setEmail(user.getEmail());
+        request.setPassword("test-password");
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("test-password", user.getPasswordHash())).thenReturn(true);
+        return request;
     }
 
     @Test

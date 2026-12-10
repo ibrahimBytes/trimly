@@ -14,6 +14,7 @@ import com.example.URLShortener.models.User;
 import com.example.URLShortener.services.AuthService;
 import com.example.URLShortener.services.AccountDeletionService;
 import com.example.URLShortener.services.GoogleAuthService;
+import com.example.URLShortener.twofactor.TwoFactorService.ChallengeStoreUnavailableException;
 import com.example.URLShortener.services.GoogleAuthService.GoogleAuthenticationException;
 import com.example.URLShortener.services.AuthService.EmailAlreadyExistsException;
 import com.example.URLShortener.services.AuthService.InvalidCredentialsException;
@@ -67,6 +68,8 @@ public class AuthController {
 
             return ResponseEntity.ok(response);
 
+        } catch (ChallengeStoreUnavailableException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         } catch (InvalidCredentialsException e) {
 
             return ResponseEntity
@@ -83,6 +86,8 @@ public class AuthController {
             return ResponseEntity.ok(
                     googleAuthService.authenticate(request.getCredential())
             );
+        } catch (ChallengeStoreUnavailableException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         } catch (GoogleAuthenticationException e) {
             System.err.println("Google authentication failed: " + e.getMessage());
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();

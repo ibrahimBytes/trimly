@@ -9,6 +9,7 @@ import com.example.URLShortener.dto.TwoFactorSetupVerifyResponse;
 import com.example.URLShortener.dto.TwoFactorStatusResponse;
 import com.example.URLShortener.models.User;
 import com.example.URLShortener.twofactor.TwoFactorService;
+import com.example.URLShortener.twofactor.TwoFactorService.ChallengeStoreUnavailableException;
 import com.example.URLShortener.twofactor.TwoFactorService.InvalidTwoFactorCodeException;
 import com.example.URLShortener.twofactor.TwoFactorService.InvalidTwoFactorDisableCredentialsException;
 import com.example.URLShortener.twofactor.TwoFactorService.TwoFactorAlreadyEnabledException;
@@ -150,6 +151,8 @@ public class TwoFactorController {
                     )
             );
 
+        } catch (ChallengeStoreUnavailableException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         } catch (InvalidTwoFactorCodeException |
                  TwoFactorNotConfiguredException e) {
             return ResponseEntity

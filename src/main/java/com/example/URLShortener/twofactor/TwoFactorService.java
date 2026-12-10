@@ -9,7 +9,9 @@ import com.example.URLShortener.models.UserTwoFactor;
 import com.example.URLShortener.repository.UserRepository;
 import com.example.URLShortener.repository.UserTwoFactorRepository;
 import com.example.URLShortener.services.JwtService;
+import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -125,17 +127,26 @@ public class TwoFactorService {
                 user.getTokenVersion()
         );
         JwtService.TwoFactorChallenge challenge = jwtService.parseTwoFactorChallenge(token);
-        redisTemplate.opsForValue().set(
-                "2fa:challenge:" + challenge.id(),
-                user.getId().toString(),
-                Duration.ofMinutes(5)
-        );
+        try {
+            redisTemplate.opsForValue().set(
+                    "2fa:challenge:" + challenge.id(),
+                    user.getId().toString(),
+                    Duration.ofMinutes(5)
+            );
+        } catch (DataAccessException ex) {
+            throw new ChallengeStoreUnavailableException(ex);
+        }
         return token;
     }
 
     @Transactional
     public AuthResponse verifyLoginChallenge(String challengeToken, String code) {
-        JwtService.TwoFactorChallenge challenge = jwtService.parseTwoFactorChallenge(challengeToken);
+        final JwtService.TwoFactorChallenge challenge;
+        try {
+            challenge = jwtService.parseTwoFactorChallenge(challengeToken);
+        } catch (JwtException | IllegalArgumentException ex) {
+            throw new InvalidTwoFactorCodeException("Invalid or expired two-factor challenge");
+        }
         User user = userRepository.findByEmail(challenge.email())
                 .orElseThrow(() -> new InvalidTwoFactorCodeException("Invalid two-factor challenge"));
 
@@ -156,7 +167,13 @@ public class TwoFactorService {
         }
 
         String challengeKey = "2fa:challenge:" + challenge.id();
-        Boolean consumed = redisTemplate.delete(challengeKey) ? Boolean.TRUE : Boolean.FALSE;
+        final Boolean consumed;
+        try {
+            consumed = redisTemplate.delete(challengeKey);
+        } catch (DataAccessException ex) {
+            // This unchecked exception also rolls back any recovery-code use.
+            throw new ChallengeStoreUnavailableException(ex);
+        }
         if (!Boolean.TRUE.equals(consumed)) {
             throw new InvalidTwoFactorCodeException("Two-factor challenge has already been used or expired");
         }
@@ -179,6 +196,12 @@ public class TwoFactorService {
     private void invalidateSessions(User user) {
         user.setTokenVersion(user.getTokenVersion() + 1);
         userRepository.save(user);
+    }
+
+    public static class ChallengeStoreUnavailableException extends RuntimeException {
+        public ChallengeStoreUnavailableException(Throwable cause) {
+            super("Two-factor verification is temporarily unavailable", cause);
+        }
     }
 
     public static class TwoFactorAlreadyEnabledException extends RuntimeException {

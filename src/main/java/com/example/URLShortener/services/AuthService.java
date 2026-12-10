@@ -20,6 +20,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final FirstFactorAuthService firstFactorAuthService;
 
     public static class InvalidCurrentPasswordException
             extends RuntimeException {
@@ -130,16 +131,7 @@ public class AuthService {
             );
         }
 
-        String token =
-                jwtService.generateToken(
-                        user.getEmail(),
-                        user.getTokenVersion()
-                );
-
-        return buildAuthResponse(
-                user,
-                token
-        );
+        return firstFactorAuthService.complete(user);
     }
 
     /**

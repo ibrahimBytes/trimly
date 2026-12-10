@@ -1,6 +1,11 @@
 package com.example.URLShortener.controllers;
 
 import com.example.URLShortener.dto.ChangePasswordRequest;
+import com.example.URLShortener.dto.GoogleLoginRequest;
+import com.example.URLShortener.dto.LoginRequest;
+import com.example.URLShortener.dto.TwoFactorLoginVerifyRequest;
+import com.example.URLShortener.twofactor.TwoFactorService;
+import com.example.URLShortener.twofactor.TwoFactorService.ChallengeStoreUnavailableException;
 import com.example.URLShortener.models.User;
 import com.example.URLShortener.services.AuthService;
 import com.example.URLShortener.services.AccountDeletionService;
@@ -72,6 +77,39 @@ class AuthControllerTest {
                         null,
                         List.of()
                 );
+    }
+
+    @Test
+    void bothFirstFactorsReturnAServiceUnavailableResponseWithoutCredentials() {
+        LoginRequest password = new LoginRequest();
+        GoogleLoginRequest google = new GoogleLoginRequest();
+        google.setCredential("offline-fixture");
+        ChallengeStoreUnavailableException unavailable =
+                new ChallengeStoreUnavailableException(new IllegalStateException("offline fixture"));
+        when(authService.login(password)).thenThrow(unavailable);
+        when(googleAuthService.authenticate(google.getCredential())).thenThrow(unavailable);
+
+        var passwordResponse = authController.login(password);
+        var googleResponse = authController.google(google);
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, passwordResponse.getStatusCode());
+        assertNull(passwordResponse.getBody());
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, googleResponse.getStatusCode());
+        assertNull(googleResponse.getBody());
+    }
+
+    @Test
+    void secondFactorStoreOutageReturnsNoAccessResponse() {
+        TwoFactorService twoFactor = mock(TwoFactorService.class);
+        TwoFactorController controller = new TwoFactorController(twoFactor);
+        TwoFactorLoginVerifyRequest request = new TwoFactorLoginVerifyRequest();
+        request.setChallengeToken("offline-test-challenge");
+        request.setCode("123456");
+        when(twoFactor.verifyLoginChallenge(request.getChallengeToken(), request.getCode())).thenThrow(
+                new ChallengeStoreUnavailableException(new IllegalStateException("offline fixture")));
+
+        var response = controller.verifyLogin(request);
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertNull(response.getBody());
     }
 
     @Test

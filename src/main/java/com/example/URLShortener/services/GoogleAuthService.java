@@ -3,7 +3,6 @@ package com.example.URLShortener.services;
 import com.example.URLShortener.dto.AuthResponse;
 import com.example.URLShortener.models.User;
 import com.example.URLShortener.repository.UserRepository;
-import com.example.URLShortener.twofactor.TwoFactorService;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
@@ -27,8 +26,7 @@ public class GoogleAuthService {
     private static final String GOOGLE_ISSUER_LEGACY = "accounts.google.com";
 
     private final UserRepository userRepository;
-    private final JwtService jwtService;
-    private final TwoFactorService twoFactorService;
+    private final FirstFactorAuthService firstFactorAuthService;
 
     @Value("${google.client-id:}")
     private String googleClientId;
@@ -62,21 +60,7 @@ public class GoogleAuthService {
 
         User saved = userRepository.save(user);
 
-        // Google is the first factor; Trimly 2FA remains the second factor.
-        if (twoFactorService.isEnabled(saved)) {
-            return AuthResponse.builder()
-                    .requiresTwoFactor(true)
-                    .challengeToken(twoFactorService.createLoginChallenge(saved))
-                    .build();
-        }
-
-        return AuthResponse.builder()
-                .token(jwtService.generateToken(saved.getEmail(), saved.getTokenVersion()))
-                .tokenType("Bearer")
-                .userId(saved.getId())
-                .email(saved.getEmail())
-                .requiresTwoFactor(false)
-                .build();
+        return firstFactorAuthService.complete(saved);
     }
 
     private User findOrCreateByVerifiedEmail(
