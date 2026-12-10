@@ -18,7 +18,7 @@ public interface ClickEventRepository
     // Individual URL analytics
     // -------------------------------------------------------------------------
 
-    List<ClickEvent> findByShortUrlOrderByClickedAtDesc(
+    List<ClickEvent> findTop50ByShortUrlOrderByClickedAtDescIdDesc(
             String shortUrl
     );
 

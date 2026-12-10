@@ -12,6 +12,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -34,6 +35,8 @@ public class AnalyticsService {
 
     @Value("${app.public-base-url:http://localhost:8080}")
     private String publicBaseUrl;
+
+    private static final int PER_LINK_CHART_DAYS = 30;
 
     private static final DateTimeFormatter FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -87,10 +90,12 @@ public class AnalyticsService {
     // Analytics for one short URL
     // -------------------------------------------------------------------------
 
-    @Transactional(readOnly = true)
-    public AnalyticsResponse getStats(
-            String shortUrl,
-            User owner) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AnalyticsResponse getStats(String shortUrl, User owner) {
+        return getStats(shortUrl, owner, LocalDate.now());
+    }
+
+    AnalyticsResponse getStats(String shortUrl, User owner, LocalDate today) {
 
         /*
          * IMPORTANT:
@@ -117,7 +122,7 @@ public class AnalyticsService {
 
         List<ClickEvent> recentEvents =
                 clickEventRepository
-                        .findByShortUrlOrderByClickedAtDesc(shortUrl);
+                        .findTop50ByShortUrlOrderByClickedAtDescIdDesc(shortUrl);
 
         List<AnalyticsResponse.ClickDetails> details =
                 recentEvents.stream()
@@ -138,9 +143,26 @@ public class AnalyticsService {
                         )
                         .collect(Collectors.toList());
 
+        // Match workspace analytics: 30 calendar days including today, in the
+        // server-local calendar used by the stored timestamp without time zone.
+        LocalDate firstDay = today.minusDays(PER_LINK_CHART_DAYS - 1L);
+        Map<LocalDate, Long> counts = dailyClickCounts(
+                clickEventRepository.countClicksByDayBetweenForShortUrls(
+                        List.of(shortUrl), firstDay.atStartOfDay(),
+                        today.plusDays(1).atStartOfDay()));
+        List<AnalyticsResponse.DailyClick> dailyClicks = firstDay
+                .datesUntil(today.plusDays(1))
+                .map(day -> AnalyticsResponse.DailyClick.builder()
+                        .date(day.format(CHART_DATE_FORMATTER))
+                        .clicks(counts.getOrDefault(day, 0L))
+                        .build())
+                .toList();
+
         return AnalyticsResponse.builder()
                 .shortUrl(shortUrl)
                 .totalClicks(totalClicks)
+                .clicksToday(counts.getOrDefault(today, 0L))
+                .dailyClicks(dailyClicks)
                 .recentClicks(details)
                 .build();
     }
@@ -296,40 +318,7 @@ public class AnalyticsService {
                             );
         }
 
-        Map<LocalDate, Long> clicksByDay =
-                new HashMap<>();
-
-        for (Object[] row : dailyRows) {
-
-            Object dateValue =
-                    row[0];
-
-            LocalDate date;
-
-            if (dateValue instanceof java.sql.Date sqlDate) {
-
-                date = sqlDate.toLocalDate();
-
-            } else if (dateValue instanceof LocalDate localDate) {
-
-                date = localDate;
-
-            } else {
-
-                date =
-                        LocalDate.parse(
-                                dateValue.toString()
-                        );
-            }
-
-            long count =
-                    ((Number) row[1]).longValue();
-
-            clicksByDay.put(
-                    date,
-                    count
-            );
-        }
+        Map<LocalDate, Long> clicksByDay = dailyClickCounts(dailyRows);
 
         List<AnalyticsDashboardResponse.DailyClick> dailyClicks =
                 new ArrayList<>();
@@ -425,4 +414,18 @@ public class AnalyticsService {
 
         return publicBaseUrl.replaceAll("/+$", "") + "/" + shortCode;
     }
+    private static Map<LocalDate, Long> dailyClickCounts(List<Object[]> rows) {
+        Map<LocalDate, Long> counts = new HashMap<>();
+        for (Object[] row : rows) {
+            Object date = row[0];
+            LocalDate day = date instanceof java.sql.Date sqlDate
+                    ? sqlDate.toLocalDate()
+                    : date instanceof LocalDate localDate
+                    ? localDate
+                    : LocalDate.parse(date.toString());
+            counts.put(day, ((Number) row[1]).longValue());
+        }
+        return counts;
+    }
+
 }

@@ -163,7 +163,7 @@ class AnalyticsServiceTest {
                 .thenReturn(5L);
 
         when(clickEventRepository
-                .findByShortUrlOrderByClickedAtDesc("abc"))
+                .findTop50ByShortUrlOrderByClickedAtDescIdDesc("abc"))
                 .thenReturn(List.of(first));
 
         AnalyticsResponse response =
@@ -221,7 +221,7 @@ class AnalyticsServiceTest {
                 .countByShortUrl(anyString());
 
         verify(clickEventRepository, never())
-                .findByShortUrlOrderByClickedAtDesc(
+                .findTop50ByShortUrlOrderByClickedAtDescIdDesc(
                         anyString()
                 );
     }
@@ -296,7 +296,7 @@ class AnalyticsServiceTest {
                 .thenReturn(100L);
 
         when(clickEventRepository
-                .findByShortUrlOrderByClickedAtDesc("popular"))
+                .findTop50ByShortUrlOrderByClickedAtDescIdDesc("popular"))
                 .thenReturn(events);
 
         AnalyticsResponse response =
@@ -310,6 +310,45 @@ class AnalyticsServiceTest {
 
         assertThat(response.getRecentClicks())
                 .hasSize(50);
+    }
+
+    @Test
+    void getStats_usesRecordedCountsAndCalendarBoundaries() {
+        LocalDate today = LocalDate.of(2026, 1, 1);
+        LocalDate firstDay = LocalDate.of(2025, 12, 3);
+        when(urlRepository.findByShortUrlAndOwner("abc", owner))
+                .thenReturn(Optional.of(URL.builder().shortUrl("abc").build()));
+        when(clickEventRepository.countByShortUrl("abc")).thenReturn(110L);
+        when(clickEventRepository.countClicksByDayBetweenForShortUrls(
+                List.of("abc"), firstDay.atStartOfDay(), today.plusDays(1).atStartOfDay()))
+                .thenReturn(List.of(new Object[]{java.sql.Date.valueOf(firstDay), 3L},
+                        new Object[]{today, 72L}));
+
+        AnalyticsResponse response = analyticsService.getStats("abc", owner, today);
+
+        assertThat(response.getTotalClicks()).isEqualTo(110L);
+        assertThat(response.getClicksToday()).isEqualTo(72L);
+        assertThat(response.getDailyClicks()).hasSize(30);
+        assertThat(response.getDailyClicks().get(0).getDate()).isEqualTo("2025-12-03");
+        assertThat(response.getDailyClicks().get(0).getClicks()).isEqualTo(3L);
+        assertThat(response.getDailyClicks().get(1).getClicks()).isZero();
+        assertThat(response.getDailyClicks().get(29).getDate()).isEqualTo("2026-01-01");
+        assertThat(response.getDailyClicks().get(29).getClicks()).isEqualTo(72L);
+    }
+
+    @Test
+    void getStats_returnsAnEmptySeriesWithoutInventingClicks() {
+        LocalDate today = LocalDate.of(2026, 1, 1);
+        when(urlRepository.findByShortUrlAndOwner("empty", owner))
+                .thenReturn(Optional.of(URL.builder().shortUrl("empty").build()));
+
+        AnalyticsResponse response = analyticsService.getStats("empty", owner, today);
+
+        assertThat(response.getTotalClicks()).isZero();
+        assertThat(response.getClicksToday()).isZero();
+        assertThat(response.getRecentClicks()).isEmpty();
+        assertThat(response.getDailyClicks()).hasSize(30)
+                .allMatch(point -> point.getClicks() == 0L);
     }
 
     // -------------------------------------------------------------------------
