@@ -8,6 +8,7 @@ import com.example.URLShortener.repository.ClickEventRepository;
 import com.example.URLShortener.repository.UrlRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -371,6 +372,28 @@ class UrlServiceTest {
 
         assertThat(result)
                 .isEqualTo("https://cached.com");
+    }
+
+    @Test
+    void resolveLongUrlUsesPostgresWhenRedisCannotConnect() {
+        when(valueOperations.get("short:abc"))
+                .thenThrow(new RedisConnectionFailureException("test cache unavailable"));
+        doThrow(new RedisConnectionFailureException("test cache unavailable"))
+                .when(valueOperations).set(eq("short:abc"), anyString(), any(java.time.Duration.class));
+        when(urlRepository.findByShortUrlAndActiveTrue("abc")).thenReturn(Optional.of(
+                URL.builder().shortUrl("abc").longUrl("https://example.com").active(true).build()));
+
+        assertThat(urlService.resolveLongUrl("abc")).isEqualTo("https://example.com");
+    }
+
+    @Test
+    void resolveLongUrlSkipsRedisEntirelyWhenCacheIsDisabled() {
+        ReflectionTestUtils.setField(urlService, "urlCacheEnabled", false);
+        when(urlRepository.findByShortUrlAndActiveTrue("abc")).thenReturn(Optional.of(
+                URL.builder().shortUrl("abc").longUrl("https://example.com").active(true).build()));
+
+        assertThat(urlService.resolveLongUrl("abc")).isEqualTo("https://example.com");
+        verifyNoInteractions(redisTemplate);
     }
 
     @Test

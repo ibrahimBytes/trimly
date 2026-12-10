@@ -8,7 +8,10 @@ import com.example.URLShortener.models.User;
 import com.example.URLShortener.repository.ClickEventRepository;
 import com.example.URLShortener.repository.UrlRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,7 +24,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.Locale;
+import java.util.function.Supplier;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UrlService {
@@ -39,6 +44,9 @@ public class UrlService {
 
     @Value("${app.public-base-url:http://localhost:8080}")
     private String publicBaseUrl;
+
+    @Value("${app.url-cache.enabled:true}")
+    private boolean urlCacheEnabled = true;
 
 
     // ============================================================
@@ -75,8 +83,7 @@ public class UrlService {
          * They must not receive each other's private URL.
          */
         String cachedShortCode =
-                redisTemplate.opsForValue()
-                        .get(longKey(owner, longUrl));
+                readCache(longKey(owner, longUrl));
 
         if (cachedShortCode != null) {
 
@@ -100,7 +107,7 @@ public class UrlService {
                                 : null
                 )) {
 
-                    redisTemplate.delete(
+                    deleteCache(
                             longKey(owner, longUrl)
                     );
 
@@ -120,7 +127,7 @@ public class UrlService {
                 /*
                  * Redis contains stale data.
                  */
-                redisTemplate.delete(
+                deleteCache(
                         longKey(owner, longUrl)
                 );
             }
@@ -411,8 +418,7 @@ public class UrlService {
     ) {
 
         String cachedLong =
-                redisTemplate.opsForValue()
-                        .get(shortKey(shortCode));
+                readCache(shortKey(shortCode));
 
 
         if (cachedLong != null) {
@@ -443,7 +449,7 @@ public class UrlService {
 
             } else {
 
-                redisTemplate.delete(
+                deleteCache(
                         shortKey(shortCode)
                 );
 
@@ -609,6 +615,34 @@ public class UrlService {
     }
 
 
+    private String readCache(String key) {
+        return withCache(() -> redisTemplate.opsForValue().get(key));
+    }
+
+    private void writeCache(String key, String value, Duration ttl) {
+        withCache(() -> {
+            redisTemplate.opsForValue().set(key, value, ttl);
+            return null;
+        });
+    }
+
+    private void deleteCache(String key) {
+        withCache(() -> redisTemplate.delete(key));
+    }
+
+    private <T> T withCache(Supplier<T> operation) {
+        if (!urlCacheEnabled) {
+            return null;
+        }
+        try {
+            return operation.get();
+        } catch (RedisConnectionFailureException | QueryTimeoutException ex) {
+            // A cache outage must not block access to the authoritative database.
+            log.debug("URL cache unavailable: {}", ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     // ============================================================
     // REDIS SHORT KEY
     // ============================================================
@@ -662,7 +696,7 @@ public class UrlService {
                 url.getLongUrl();
 
 
-        redisTemplate.opsForValue().set(
+        writeCache(
                 shortKey(shortCode),
                 longUrl,
                 CACHE_TTL
@@ -678,7 +712,7 @@ public class UrlService {
         if (url.getOwner() != null
                 && url.getOwner().getId() != null) {
 
-            redisTemplate.opsForValue().set(
+            writeCache(
                     longKey(
                             url.getOwner(),
                             longUrl
@@ -732,14 +766,14 @@ public class UrlService {
             URL url
     ) {
 
-        redisTemplate.delete(
+        deleteCache(
                 shortKey(url.getShortUrl())
         );
 
         if (url.getOwner() != null
                 && url.getOwner().getId() != null) {
 
-            redisTemplate.delete(
+            deleteCache(
                     longKey(
                             url.getOwner(),
                             url.getLongUrl()
