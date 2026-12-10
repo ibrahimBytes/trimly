@@ -1,0 +1,49 @@
+# Staging only. The production service does not use this Blueprint.
+services:
+  - type: web
+    name: trimly-staging-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: review/trimly-alias-400
+    autoDeployTrigger: off
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: STAGING_DB_HOST
+        fromDatabase:
+          name: trimly-staging-postgres
+          property: host
+      - key: SPRING_DATASOURCE_URL
+        value: 'jdbc:postgresql://${STAGING_DB_HOST}:5432/trimly_staging'
+      - key: SPRING_DATASOURCE_USERNAME
+        fromDatabase:
+          name: trimly-staging-postgres
+          property: user
+      - key: SPRING_DATASOURCE_PASSWORD
+        fromDatabase:
+          name: trimly-staging-postgres
+          property: password
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: APP_PUBLIC_BASE_URL
+        value: https://brand-review-trimly.s-ibrahim-devx.workers.dev
+      - key: TRIMLY_URL_CACHE_ENABLED
+        value: "false"
+      - key: TRIMLY_KAFKA_ANALYTICS_ENABLED
+        value: "false"
+      - key: MANAGEMENT_HEALTH_REDIS_ENABLED
+        value: "false"
+      - key: SPRING_DEVTOOLS_RESTART_ENABLED
+        value: "false"
+      - key: SERVER_ERROR_INCLUDE_STACKTRACE
+        value: never
+databases:
+  - name: trimly-staging-postgres
+    databaseName: trimly_staging
+    plan: free
+    region: singapore
+    ipAllowList: []

@@ -10,6 +10,7 @@ import com.example.URLShortener.services.AnalyticsService;
 import com.example.URLShortener.services.ClickEventConsumer;
 import com.example.URLShortener.services.UrlService;
 import com.example.URLShortener.services.UrlService.AliasAlreadyExistsException;
+import com.example.URLShortener.services.UrlService.InvalidAliasException;
 import com.example.URLShortener.services.UrlService.UrlExpiredException;
 import com.example.URLShortener.services.UrlService.UrlNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,6 +35,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @RestController
@@ -311,6 +314,13 @@ public class urlController {
                                     .build()
                     );
         }
+    }
+
+    @ExceptionHandler(InvalidAliasException.class)
+    public ResponseEntity<Map<String, String>> handleInvalidAlias() {
+        return ResponseEntity.badRequest().body(
+                Map.of("message", "This memorable link ending is unavailable")
+        );
     }
 
     // -------------------------------------------------------------------------

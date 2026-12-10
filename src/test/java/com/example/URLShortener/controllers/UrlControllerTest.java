@@ -10,6 +10,7 @@ import com.example.URLShortener.services.AnalyticsService;
 import com.example.URLShortener.services.ClickEventConsumer;
 import com.example.URLShortener.services.UrlService;
 import com.example.URLShortener.services.UrlService.AliasAlreadyExistsException;
+import com.example.URLShortener.services.UrlService.InvalidAliasException;
 import com.example.URLShortener.services.UrlService.UrlExpiredException;
 import com.example.URLShortener.services.UrlService.UrlNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -17,12 +18,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
@@ -30,6 +33,9 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class UrlControllerTest {
 
@@ -419,6 +425,23 @@ class UrlControllerTest {
                         request,
                         testUser
                 );
+    }
+
+    @Test
+    void createShortURL_returnsBadRequestForReservedAlias() throws Exception {
+        when(urlService.createShortUrl(any(URLRequest.class), eq(testUser)))
+                .thenThrow(new InvalidAliasException("Internal validation details"));
+
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/api/urls")
+                        .principal(authentication)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"longUrl":"https://example.com","customAlias":"SIGN-IN"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("This memorable link ending is unavailable"))
+                .andExpect(jsonPath("$.trace").doesNotExist());
     }
 
     @Test
