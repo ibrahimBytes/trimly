@@ -29,7 +29,8 @@ public class ClickEventConsumer {
 
     @KafkaListener(
             topics = KafkaConfig.CLICK_EVENTS_TOPIC,
-            groupId = "analytics-consumer-group"
+            groupId = "analytics-consumer-group",
+            autoStartup = "${app.analytics.kafka-enabled:true}"
     )
     @Transactional
     public void consume(String messageJson) {
@@ -37,17 +38,22 @@ public class ClickEventConsumer {
             ClickEventMessage message = objectMapper.readValue(messageJson, ClickEventMessage.class);
             log.debug("Consuming click event for shortUrl={}", message.getShortUrl());
 
-            ClickEvent event = ClickEvent.builder()
-                    .shortUrl(message.getShortUrl())
-                    .ipAddress(message.getIpAddress())
-                    .userAgent(message.getUserAgent())
-                    .clickedAt(message.getClickedAt())
-                    .build();
-
-            clickEventRepository.save(event);
-            log.info("Persisted click event for shortUrl={}", message.getShortUrl());
+            persist(message);
         } catch (Exception e) {
             log.error("Failed to process click event: {}", e.getMessage(), e);
         }
+    }
+
+    @Transactional
+    public void persist(ClickEventMessage message) {
+        ClickEvent event = ClickEvent.builder()
+                .shortUrl(message.getShortUrl())
+                .ipAddress(message.getIpAddress())
+                .userAgent(message.getUserAgent())
+                .clickedAt(message.getClickedAt())
+                .build();
+
+        clickEventRepository.save(event);
+        log.debug("Persisted click event for shortUrl={}", message.getShortUrl());
     }
 }

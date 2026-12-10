@@ -61,6 +61,8 @@ management:
         include: health,info
 
 app:
+  analytics:
+    kafka-enabled: ${TRIMLY_KAFKA_ANALYTICS_ENABLED:true}
   profile-image-dir: ${TRIMLY_PROFILE_IMAGE_DIR:${user.home}/.trimly/profile-images}
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8080}
   rate-limit:

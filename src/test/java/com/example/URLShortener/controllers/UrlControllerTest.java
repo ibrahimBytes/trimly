@@ -2,10 +2,12 @@ package com.example.URLShortener.controllers;
 
 import com.example.URLShortener.config.KafkaConfig;
 import com.example.URLShortener.dto.AnalyticsResponse;
+import com.example.URLShortener.dto.ClickEventMessage;
 import com.example.URLShortener.dto.URLRequest;
 import com.example.URLShortener.dto.URLResponse;
 import com.example.URLShortener.models.User;
 import com.example.URLShortener.services.AnalyticsService;
+import com.example.URLShortener.services.ClickEventConsumer;
 import com.example.URLShortener.services.UrlService;
 import com.example.URLShortener.services.UrlService.AliasAlreadyExistsException;
 import com.example.URLShortener.services.UrlService.UrlExpiredException;
@@ -19,8 +21,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
@@ -34,6 +36,7 @@ class UrlControllerTest {
     private UrlService urlService;
     private AnalyticsService analyticsService;
     private KafkaTemplate<String, String> kafkaTemplate;
+    private ClickEventConsumer clickEventConsumer;
     private HttpServletRequest request;
     private ObjectMapper objectMapper;
     private urlController controller;
@@ -47,6 +50,7 @@ class UrlControllerTest {
         urlService = mock(UrlService.class);
         analyticsService = mock(AnalyticsService.class);
         kafkaTemplate = mock(KafkaTemplate.class);
+        clickEventConsumer = mock(ClickEventConsumer.class);
         request = mock(HttpServletRequest.class);
         objectMapper = new ObjectMapper();
 
@@ -69,7 +73,8 @@ class UrlControllerTest {
                 urlService,
                 analyticsService,
                 kafkaTemplate,
-                objectMapper
+                objectMapper,
+                clickEventConsumer
         );
     }
 
@@ -138,6 +143,31 @@ class UrlControllerTest {
                         eq("abc"),
                         contains("\"shortUrl\":\"abc\"")
                 );
+    }
+
+    @Test
+    void redirectPersistsClickWithoutCallingKafkaWhenKafkaIsDisabled() {
+        ReflectionTestUtils.setField(controller, "kafkaAnalyticsEnabled", false);
+        when(urlService.resolveLongUrl("abc")).thenReturn("https://example.com");
+        when(request.getRemoteAddr()).thenReturn("127.0.0.1");
+
+        assertThat(controller.getLongURLByShortURL("abc", request).getStatusCode())
+                .isEqualTo(HttpStatus.FOUND);
+
+        verify(clickEventConsumer).persist(argThat(event -> "abc".equals(event.getShortUrl())));
+        verifyNoInteractions(kafkaTemplate);
+    }
+
+    @Test
+    void redirectStillWorksIfFallbackPersistenceFails() {
+        ReflectionTestUtils.setField(controller, "kafkaAnalyticsEnabled", false);
+        when(urlService.resolveLongUrl("abc")).thenReturn("https://example.com");
+        doThrow(new IllegalStateException("database unavailable"))
+                .when(clickEventConsumer).persist(any(ClickEventMessage.class));
+
+        assertThat(controller.getLongURLByShortURL("abc", request).getStatusCode())
+                .isEqualTo(HttpStatus.FOUND);
+        verifyNoInteractions(kafkaTemplate);
     }
 
     @Test

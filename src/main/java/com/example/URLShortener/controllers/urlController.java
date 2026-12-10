@@ -7,6 +7,7 @@ import com.example.URLShortener.dto.URLRequest;
 import com.example.URLShortener.dto.URLResponse;
 import com.example.URLShortener.models.User;
 import com.example.URLShortener.services.AnalyticsService;
+import com.example.URLShortener.services.ClickEventConsumer;
 import com.example.URLShortener.services.UrlService;
 import com.example.URLShortener.services.UrlService.AliasAlreadyExistsException;
 import com.example.URLShortener.services.UrlService.UrlExpiredException;
@@ -16,6 +17,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -42,6 +44,10 @@ public class urlController {
     private final AnalyticsService analyticsService;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
+    private final ClickEventConsumer clickEventConsumer;
+
+    @Value("${app.analytics.kafka-enabled:true}")
+    private boolean kafkaAnalyticsEnabled = true;
 
     // -------------------------------------------------------------------------
     // Get recent URLs
@@ -210,21 +216,21 @@ public class urlController {
                                 )
                                 .build();
 
-                String json =
-                        objectMapper.writeValueAsString(
-                                clickEvent
-                        );
-
-                kafkaTemplate.send(
-                        KafkaConfig.CLICK_EVENTS_TOPIC,
-                        shortUrl,
-                        json
-                );
+                if (kafkaAnalyticsEnabled) {
+                    kafkaTemplate.send(
+                            KafkaConfig.CLICK_EVENTS_TOPIC,
+                            shortUrl,
+                            objectMapper.writeValueAsString(clickEvent)
+                    );
+                } else {
+                    // Keep collecting clicks while the Kafka broker is out of service.
+                    clickEventConsumer.persist(clickEvent);
+                }
 
             } catch (Exception e) {
 
                 log.warn(
-                        "Failed to publish click event to Kafka for shortUrl={}: {}",
+                        "Failed to record click event for shortUrl={}: {}",
                         shortUrl,
                         e.getMessage()
                 );
