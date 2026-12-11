@@ -1,8 +1,12 @@
 # Trimly
 
-> A production-oriented URL shortener built with **Java 21, Spring Boot, Spring Security, PostgreSQL, Redis, and Apache Kafka**.
+> A production-oriented URL shortener backend built with **Spring Boot 4.0.2, Spring Security, PostgreSQL, Redis, and Apache Kafka**.
 
-**Live Application:** [Open Trimly](https://trimly.s-ibrahim-devx.workers.dev/about)
+> **Build compatibility note:** The checked-in `pom.xml` sets `java.version` to **17**, and the `Dockerfile` uses Java 17 build/runtime images, although Spring Boot 4.0.2 officially requires Java 17 or newer. Validate the exact production runtime and tests before changing Java versions. This README documents repository configuration, not an independently verified deployment.
+
+**Live Application:** [Open Trimly](https://trimly.s-ibrahim-devx.workers.dev/about)  
+**Frontend Source:** [trimly-frontend](https://github.com/ibrahimBytes/trimly-frontend)  
+**Backend Source:** [ibrahimBytes/trimly](https://github.com/ibrahimBytes/trimly)
 
 Trimly is a URL shortening and link analytics platform that transforms long URLs into short, shareable links with custom aliases, expiration, authentication, access control, and click analytics.
 
@@ -10,7 +14,7 @@ The application follows a simple workflow:
 
 **Create → Share → Resolve → Manage → Analyse**
 
-Trimly is a public-source-code project. Its complete application implementation is publicly accessible for inspection, learning, code reviews, and contributions.
+Trimly is a public-source-code project with a separate [React/TypeScript frontend repository](https://github.com/ibrahimBytes/trimly-frontend). This repository contains the Spring Boot backend, local infrastructure configuration, database migrations, and tests. Publicly visible source code does not, by itself, grant redistribution or modification rights; see [License](#license).
 
 ---
 
@@ -105,7 +109,7 @@ Manage account information, authentication, security, and workspace preferences.
 ### Testing and Engineering
 
 - 35 REST API endpoints.
-- 71 passing automated tests across 9 test suites.
+- Previously documented baseline: 71 passing automated tests across 9 test suites (not revalidated for this README update).
 - JUnit and Mockito.
 - JaCoCo test coverage.
 - Maven build automation.
@@ -117,8 +121,8 @@ Manage account information, authentication, security, and workspace preferences.
 
 | Layer | Technology |
 |---|---|
-| Programming Language | Java 21 |
-| Backend Framework | Spring Boot 4 |
+| Java toolchain (checked-in configuration) | Java 17 |
+| Backend Framework | Spring Boot 4.0.2 |
 | Security | Spring Security |
 | Authentication | JWT |
 | Password Hashing | BCrypt |
@@ -132,13 +136,13 @@ Manage account information, authentication, security, and workspace preferences.
 | Code Coverage | JaCoCo |
 | Build Tool | Maven |
 | Containerisation | Docker, Docker Compose |
-| Web Interface | Thymeleaf, HTML, CSS |
+| Web Interface | React 19 / TypeScript (separate frontend repository); legacy Thymeleaf templates in this backend |
 
 ---
 
 # Architecture
 
-Trimly uses PostgreSQL as its persistent data store, Redis as its caching layer, and Apache Kafka for asynchronous analytics processing.
+Trimly uses PostgreSQL as its persistent data store, Redis as its caching layer, and Apache Kafka for asynchronous analytics processing. The web frontend is a separate React application hosted behind a Cloudflare Worker. The Worker serves frontend assets, proxies `/api/*` requests to this backend, and sends single-segment short-link paths to `/api/urls/{shortCode}`; the backend controls resolution and redirect responses.
 
 ```text
                          ┌──────────────┐
@@ -300,7 +304,7 @@ Background Consumer
 PostgreSQL
 ```
 
-The Kafka-based approach separates analytics database writes from the redirect request path.
+The Kafka-based approach separates analytics database writes from the redirect request path. Event publication is initiated during redirect handling, but persistence is normally performed by the consumer. When `TRIMLY_KAFKA_ANALYTICS_ENABLED=false`, the controller instead persists click events directly as a fallback, which may add database latency.
 
 This reduces direct database pressure on URL resolution and allows analytics persistence to be handled independently.
 
@@ -310,7 +314,7 @@ This reduces direct database pressure on URL resolution and allows analytics per
 - Background event processing.
 - Independent analytics persistence.
 - Better control over database write workloads.
-- Improved failure isolation.
+- Reduced coupling for analytics writes, though broker failures and dropped events remain possible.
 
 ---
 
@@ -361,8 +365,9 @@ Redis provides high-speed access to frequently resolved URLs.
 Caching is used for:
 
 - Short-code to destination URL resolution.
-- Long-URL to short-code lookups.
-- Rate-limiting state.
+- User-scoped long-URL to short-code lookups.
+
+The current Bucket4j rate-limiter uses process-local memory, not Redis.
 
 A cache miss falls back to PostgreSQL and repopulates the cache.
 
@@ -389,7 +394,7 @@ Content-Type: application/json
 {
   "longUrl": "https://example.com/very/long/path",
   "customAlias": "my-link",
-  "expirationTime": "2026-12-31T23:59:59"
+  "expirationTime": "2027-12-31T23:59:59"
 }
 ```
 
@@ -399,7 +404,9 @@ Content-Type: application/json
 |---|---|---|
 | `longUrl` | Yes | Destination URL |
 | `customAlias` | No | Custom short code |
-| `expirationTime` | No | Expiration timestamp |
+| `expirationTime` | No | Expiration timestamp in the application's local date-time representation |
+
+Custom aliases must contain 1–8 letters, digits, underscores or hyphens and must not collide with reserved routes.
 
 ### Example Response
 
@@ -409,7 +416,7 @@ Content-Type: application/json
 
 ```json
 {
-  "shortUrl": "http://localhost:8080/api/urls/aB3xYz1",
+  "shortUrl": "http://localhost:8080/aB3xYz1",
   "shortCode": "aB3xYz1",
   "longUrl": "https://example.com/very/long/path",
   "expirationTime": "2026-12-31T23:59:59"
@@ -430,7 +437,7 @@ Possible responses:
 | `410` | Expired link |
 | `404` | Unknown short code |
 
-Each successful redirect also produces an analytics event.
+A successful redirect attempts to record an analytics event. Best-effort publishing means a click is not guaranteed to be persisted when Kafka or downstream storage fails.
 
 **Note:** These are representative endpoint examples, not the complete API specification.
 
@@ -484,39 +491,38 @@ Relevant metrics include:
 
 Install:
 
-- Java 21+
-- Maven 3+
+- JDK 17 (matching `pom.xml` and `Dockerfile`; verify the project compiles with the selected runtime)
+- Maven wrapper (included) or Maven 3.9+
 - Docker
 - Docker Compose
 
 ## 1. Clone the Repository
 
 ```bash
-git clone <YOUR_PUBLIC_REPOSITORY_URL>
-cd <YOUR_REPOSITORY_DIRECTORY>
+git clone https://github.com/ibrahimBytes/trimly.git
+cd trimly
 ```
 
-Replace the placeholders with your actual GitHub repository URL and directory.
 
 ## 2. Start Infrastructure
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
 Expected local services:
 
 ```text
 PostgreSQL → localhost:5431
-Redis      → localhost:6379
+Redis      → localhost:6380
 Kafka      → localhost:9092
 ```
 
 ## 3. Configure Environment Variables
 
-Configure the environment variables required by the application.
+A `JWT_SECRET` value is required for startup. Supply a securely generated secret through a local environment variable or a private development-only configuration file (never commit it). The checked-in Compose file contains **example development credentials only**, not production-safe passwords. Do not expose its unauthenticated local Redis or plaintext Kafka listeners to untrusted networks.
 
-Never commit production credentials or local secret files.
+Other configuration (database, Google OAuth, Redis and Kafka) is controlled by environment variables described below. Never copy production secrets or data into local or staging environments.
 
 ## 4. Start the Application
 
@@ -535,7 +541,7 @@ http://localhost:8080
 ## 5. Stop Infrastructure
 
 ```bash
-docker-compose down
+docker compose down
 ```
 
 ---
@@ -554,7 +560,7 @@ src/main/resources/application.yaml
 |---|---|
 | Server port | `8080` |
 | PostgreSQL | `localhost:5431` |
-| Redis | `localhost:6379` |
+| Redis | `localhost:6380` |
 | Kafka | `localhost:9092` |
 | Kafka consumer group | `analytics-consumer-group` |
 | Rate limit | `20 requests/minute/IP` |
@@ -562,23 +568,35 @@ src/main/resources/application.yaml
 
 ### Environment Variables
 
-Previously documented environment overrides include:
+Frequently used overrides in `application.yaml` and `render.yaml`:
 
 ```text
+PORT
+SPRING_DATASOURCE_URL
+SPRING_DATASOURCE_USERNAME
+SPRING_DATASOURCE_PASSWORD
+SPRING_DATA_REDIS_URL
 KAFKA_SERVERS
-APP_BASE_URL
+KAFKA_SECURITY_PROTOCOL
+KAFKA_SASL_MECHANISM
+KAFKA_SASL_JAAS_CONFIG
+JWT_SECRET
+GOOGLE_CLIENT_ID
+APP_PUBLIC_BASE_URL
 RATE_LIMIT
+TRIMLY_URL_CACHE_ENABLED
+TRIMLY_KAFKA_ANALYTICS_ENABLED
 ```
 
-Additional configuration may be required for JWT, database connections, and external authentication providers.
+The default local database is `jdbc:postgresql://localhost:5431/url_shortener`; the default Redis URL is `redis://localhost:6380`. Configure managed-service TLS, authentication, and access controls separately for each environment. The Kafka defaults are local-only; production settings may use authenticated `SASL_SSL`.
 
-Consult the application configuration for the complete list.
+**Rate limiting:** `RateLimitFilter` applies a Bucket4j in-memory per-client-IP limit to POST requests; its bucket map is process-local, **not distributed Redis-backed rate limiting**. This matters for multi-instance deployments. Reverse-proxy/IP-header trust should be reviewed before relying on it for abuse control.
 
 ---
 
 # Testing
 
-Trimly has a documented automated test suite containing:
+Earlier project documentation reported the following test counts. They are **historical claims, not results of a test run performed as part of this README edit**:
 
 <details>
 <summary><strong>Test Metrics</strong></summary>
@@ -586,8 +604,8 @@ Trimly has a documented automated test suite containing:
 | Metric | Result |
 |---|---:|
 | REST API endpoints | 35 |
-| Passing automated tests | 71 |
-| Test suites | 9 |
+| Previously reported passing automated tests | 71 |
+| Previously reported test suites | 9 |
 | Test framework | JUnit 5 |
 | Mocking framework | Mockito |
 | Coverage tool | JaCoCo |
@@ -614,7 +632,7 @@ Testing areas include:
 ./mvnw clean verify
 ```
 
-This executes the Maven verification lifecycle, including configured tests and coverage checks.
+This executes the Maven verification lifecycle, including configured tests and JaCoCo report generation/checks. Consult the command's output for the actual pass/fail and coverage results. Do not infer a passing current suite from historical counts.
 
 ---
 
@@ -667,7 +685,7 @@ src/main/resources/
 
 # Deployment
 
-Trimly follows a containerised cloud deployment model.
+Trimly uses a containerised backend deployment configuration. `render.yaml` defines a free-plan Render web service, and the frontend lives in a separate Cloudflare Worker repository. The backend's configurable integrations include managed PostgreSQL (Neon), Redis (Upstash), and Kafka (Aiven), depending on environment settings. Verify actual deployment status independently.
 
 ```text
                   Cloud Environment
@@ -684,6 +702,8 @@ Trimly follows a containerised cloud deployment model.
 ```
 
 ### Deployment Principles
+
+The current `Dockerfile` builds and runs on Java 17. Avoid changing the production Java version, database/cache endpoints, or security settings solely to match documentation.
 
 - Containerised application runtime.
 - Managed PostgreSQL.
@@ -799,11 +819,11 @@ Trimly is live and under active development, with continued work focused on reli
 
 Trimly is a public-source-code project.
 
-The repository provides access to:
+The backend repository provides access to:
 
-- Complete application source code.
-- Backend implementation.
-- Frontend implementation.
+- Public backend application source code.
+- Spring Boot API implementation.
+- Links to the separately maintained [frontend implementation](https://github.com/ibrahimBytes/trimly-frontend).
 - Database migrations.
 - Application configuration templates.
 - Infrastructure configuration.
@@ -818,9 +838,7 @@ The project is intended to support transparency, technical learning, collaborati
 
 # License
 
-This project is licensed under the **MIT License**.
-
-See the [LICENSE](LICENSE) file for details.
+**License not specified in this repository at the time of this README update.** No `LICENSE` file was present in the checked `main` tree. Public visibility is not equivalent to an MIT or other open-source license; absent an explicit license, default copyright restrictions apply. Contributions and reuse should follow the repository owner's stated permissions. Add a license file only after the maintainer chooses its terms.
 
 ---
 
@@ -828,6 +846,6 @@ See the [LICENSE](LICENSE) file for details.
 
 **Trimly — Shorten links. Understand engagement. Build better.**
 
-Built with Java 21, Spring Boot, PostgreSQL, Redis, and Apache Kafka.
+Built with Spring Boot 4.0.2, PostgreSQL, Redis, and Apache Kafka.
 
 </p> 
